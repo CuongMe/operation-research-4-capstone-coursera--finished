@@ -1,0 +1,10 @@
+pandas
+pyarrow
+numpy
+scipy
+matplotlib
+geopandas
+gurobipy
+highspy
+numba
+jupyter

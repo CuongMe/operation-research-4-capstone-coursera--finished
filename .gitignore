@@ -1,0 +1,10 @@
+.venv/
+Data/
+__pycache__/
+.ipynb_checkpoints/
+report/*.aux
+report/*.log
+report/*.out
+results/check.mps
+PLAN.md
+my_prefer_code_style.md

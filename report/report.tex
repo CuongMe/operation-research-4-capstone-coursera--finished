@@ -1,0 +1,342 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=2.4cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,amsmath,booktabs,graphicx,caption,enumitem,tabularx}
+\usepackage[hidelinks]{hyperref}
+\captionsetup{font=small,labelfont=bf,skip=4pt}
+\setlist{itemsep=1pt,topsep=3pt}
+\setlength{\textfloatsep}{10pt}
+\setlength{\floatsep}{8pt}
+\graphicspath{{../figures/}}
+\title{\vspace{-1.6cm}\Large\bfseries Routing and Charging an Electric Green-Taxi Fleet in New York City with Limited Public Fast Chargers}
+\author{Tran Hoang Cuong}
+\date{Operations Research (4): Capstone Project}
+
+\begin{document}
+\maketitle
+\vspace{-0.6cm}
+
+\begin{abstract}\noindent
+An electric taxi that is leased by the shift has to come back recharged, and New York City's municipal garages have only nine fast chargers. I model which trips a green-taxi fleet should serve and when, where and how much each taxi should charge. The model is a mixed-integer program, solved exactly for small cases and with my own search heuristic for full shifts of about 800 trips. On five real afternoons, charging at any time earns \$2,692 per shift, 75\% more than the usual charging at the end of the shift, with the same chargers. The electric fleet earns 19\% less than a gasoline fleet and emits 47\% less CO$_2$.
+\end{abstract}
+
+\section{Introduction}
+
+When New York City tested electric taxis, the drivers leased their cars and commonly drove to a public fast charger at the end of the shift, just before returning the car to the garage \cite{pilot}. That habit works for a handful of taxis. It breaks down for a fleet, because everyone needs a charger at the same moment and there are very few of them. The city's municipal garages had nine working fast chargers in October 2025, and other drivers use about a third of them during the afternoon. In a simulation with 40 taxis that work until 21:20 and then all go to charge, the last car returns at 01:51, almost four hours after its shift ended.
+
+This report studies the operator of a green-taxi fleet that has replaced its gasoline cars with electric ones. The operator decides which trips each taxi serves, in what order, and when, where and how much it charges. One rule makes the problem hard: a taxi must come back with at least as much energy as it had when it left, because the next driver takes it straight out again.
+
+The operator faces three trade-offs. A taxi that charges mid-shift gives up fares, while a taxi that waits until the end joins a queue. The nearest charger may be busy, and a free one may be far from the next passenger. Finally, an extra taxi serves more trips but costs a full shift of driver pay and competes for the same chargers.
+
+These choices cannot be made one taxi at a time. Every booking at a charger removes that slot for the rest of the fleet, and one afternoon has around 800 possible trips. The problem belongs to the family of electric vehicle routing problems. Schneider et al.\ \cite{schneider} introduced the version with time windows and recharging, Keskin and \c{C}atay \cite{keskin} allowed partial recharging, and Froger et al.\ \cite{froger} limited the number of vehicles a station can charge at once. I combine these three features with optional trips, a real fare for each trip and the return-recharged rule, and I apply the model to public data on real taxi trips and real charging sessions.
+
+\section{Problem description}
+
+\textbf{Setting.} The fleet works an eight-hour afternoon shift, from 14:00 to 22:00. All taxis start at a depot in Long Island City and must be back there by 22:00. During the shift, passengers appear at known places and times, each with a known destination, trip length and fare.
+
+\textbf{Decisions.} The operator chooses how many taxis to send out, which trips to serve and which to turn away, the order of trips for each taxi, and the time and place of each charging stop together with the energy to buy.
+
+\textbf{Objective.} The operator wants the highest profit for the shift. Income is the metered fare of the trips served. Costs are maintenance and tires for every mile driven, with or without a passenger; the parking fee and energy bill at each charging stop; the cost of putting a taxi on the road for a shift, which is mostly the driver's pay; and a small penalty for each minute a passenger waits.
+
+\textbf{Constraints.}
+\begin{itemize}
+\item A trip is served by one taxi or not at all, and the taxi must arrive within ten minutes of the request.
+\item A taxi can serve a trip only if it can drive there in time from its previous stop.
+\item The battery never falls below a 10\% reserve. Charging stops at 80\%, because fast charging slows down beyond that level.
+\item A charger serves one car at a time. Taxis may only use the chargers that the public leaves free.
+\item Each taxi returns by the end of the shift with at least its starting charge.
+\end{itemize}
+
+\textbf{Simplifications.} All trips are known in advance, so the results show what good planning could reach and a live dispatcher would earn less. Charging speed is constant up to 80\%. Only the municipal fast chargers are available, although private stations exist.
+
+\section{Model formulation}
+
+Table~\ref{tab:notation} lists the notation. Each charger is represented by an ordered list of slots. A slot is one visit by one car, and slot $v^+$ comes right after slot $v$ on the same charger. The set $A$ holds the links $(i,j)$ that a taxi could drive without breaking a time window.
+
+Let $\sigma_i=m_i=0$ outside $N$ and $g_i=0$ outside $F$, and write $z_i=\sum_{j}x_{ij}$ for whether node $i$ is visited.
+\begin{align}
+\max\quad & \sum_{i\in N}(r_i-c^m m_i)z_i-c^m\!\!\sum_{(i,j)\in A}\! d_{ij}x_{ij}-c^w\sum_{i\in N}(t_i-e_i) \nonumber\\[-2pt]
+& \quad-\sum_{v\in F}(\phi_v z_v+p\,b_v)-c^f z_0 \label{obj}\\
+\text{s.t.}\quad & z_i\le 1,\quad \textstyle\sum_{j}x_{ji}=z_i & i\in N\cup F \label{visit}\\
+& z_0\le K \label{fleet}\\
+& t_j\ge t_i+\sigma_i+g_i/\rho+\tau_{ij}-M_{ij}(1-x_{ij}) & (i,j)\in A \label{time}\\
+& e_i\le t_i\le l_i & i\in N\cup F\cup\{0,0'\} \label{window}\\
+& y_j\le y_i+g_i-h(m_i+d_{ij})+M'_{ij}(1-x_{ij}) & (i,j)\in A \label{battery}\\
+& y_0=B^0,\quad y_{0'}\ge B^0,\quad B^{\min}\le y_i\le B & i\in N\cup F\cup\{0,0'\} \label{return}\\
+& g_v\le (B^{\max}-B^{\min})z_v & v\in F \label{charge}\\
+& y_v+g_v\le B^{\max}+(B-B^{\max})(1-z_v) & v\in F \label{limit}\\
+& b_v\ge g_v-\alpha_v & v\in F \label{bill}\\
+& t_{v^+}\ge t_v+g_v/\rho,\quad z_{v^+}\le z_v & v\in F \label{plug}\\
+& x_{ij}\in\{0,1\},\quad g_v,b_v\ge 0. \label{domain}
+\end{align}
+
+The objective \eqref{obj} is fares minus running, waiting, charging and taxi costs. Constraint \eqref{visit} visits each node at most once and keeps the flow of taxis balanced, and \eqref{fleet} limits the fleet. Constraints \eqref{time} and \eqref{window} track time and enforce the pickup windows. Constraint \eqref{battery} tracks the battery, and \eqref{return} holds the rule that every taxi returns recharged. Constraint \eqref{charge} allows charging only in visited slots, \eqref{limit} stops it at 80\%, \eqref{bill} computes the billed energy, and \eqref{plug} stops two cars from using one charger at the same time.
+
+\begin{table}[t]
+\centering\small
+\caption{Notation.}\label{tab:notation}
+\begin{tabularx}{\textwidth}{@{}lX@{\hspace{1.2em}}lX@{}}
+\toprule
+\multicolumn{2}{@{}l}{\textit{Sets}} & \multicolumn{2}{l@{}}{\textit{Costs}}\\
+$N,F$ & trips; charging slots & $c^m,c^w,c^f$ & per mile, per minute waited, per taxi\\
+$0,0'$ & depot at start and end & $\phi_v,\alpha_v$ & fee and free energy at slot $v$\\
+$A$ & feasible links & $p$ & price per kWh above $\alpha_v$\\[2pt]
+\multicolumn{2}{@{}l}{\textit{Trips and travel}} & \multicolumn{2}{l@{}}{\textit{Battery (kWh)}}\\
+$r_i,m_i,\sigma_i$ & fare, miles, duration of trip $i$ & $B,B^0$ & capacity, starting level\\
+$[e_i,l_i]$ & earliest and latest start & $B^{\min},B^{\max}$ & reserve, fast-charging limit\\
+$d_{ij},\tau_{ij}$ & empty miles and minutes & $h,\rho$ & use per mile, charge per minute\\
+$K$ & taxis available & $M_{ij},M'_{ij}$ & large enough constants\\[2pt]
+\multicolumn{4}{@{}l}{\textit{Decisions}}\\
+$x_{ij}$ & 1 if a taxi goes from $i$ to $j$ & $g_v$ & energy bought in slot $v$\\
+$t_i,y_i$ & start time, battery on arrival & $b_v$ & part of $g_v$ that is billed\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Method}
+
+\subsection{Exact solution}
+I solve the model with Gurobi through Python and use it as the benchmark on small cases. HiGHS, a second solver, found the same optimum on the five cases I used as a check. A full shift is out of reach for either solver: it has about 800 trips, and Section~\ref{sec:small} shows that Gurobi proves optimality within two minutes for only three of ten cases with 20 trips.
+
+\subsection{Heuristic}
+For full shifts I wrote an adaptive large neighborhood search, following the framework of Ropke and Pisinger \cite{ropke}. It repeatedly removes part of a plan and rebuilds it. Its main ingredient is a fast routine that prices a route. Given the order of trips for one taxi and the bookings of all other taxis, the routine tries every position for the charging stop and every charger, finds the earliest free gap that is long enough, and returns the best profit. The search therefore only decides who serves which trip in what order, and charging is always placed as well as possible for that order. Each taxi makes one charging stop, which is enough to replace a shift's energy.
+
+\begin{enumerate}
+\item \textbf{Start.} Insert trips one by one where they add the most profit.
+\item \textbf{Destroy.} Pick one of six rules: remove random trips; remove the trips that add the least profit; remove trips close in time and place; clear one to three whole routes; free the chargers used by several taxis at about the same time; or let two taxis swap the rest of their shifts. At most 12 trips leave at a time, except when whole routes are cleared.
+\item \textbf{Repair.} Insert waiting trips that add profit, taking first either the most profitable one or the one that would lose the most by missing its best taxi.
+\item \textbf{Accept.} Keep a better plan always, and a worse one with a probability that falls during the search (simulated annealing).
+\item \textbf{Adapt.} Raise the odds of rules that led to accepted or improved plans.
+\end{enumerate}
+
+The search stops after a fixed number of rounds, which makes every result reproducible from its random seed. I run 200,000 rounds from three seeds for the main results and keep the best plan. One run takes two to six minutes. A separate routine replays each final plan step by step and checks every constraint.
+
+\subsection{Policies compared}
+\begin{itemize}
+\item \textbf{Current practice.} Trips are taken in order of appearance by the nearest taxi that can make it. At a common stop time every taxi goes to charge and queues. I give this policy the best fleet size and stop time for each day, and I let idle drivers anticipate the next pickup, so it is a generous version of reality.
+\item \textbf{End-of-shift charging.} Trips are optimized, but a taxi may charge only after its last trip.
+\item \textbf{Flexible charging.} The full model.
+\item \textbf{Gasoline.} The same optimization for a hybrid fleet that never needs to charge.
+\end{itemize}
+The second and third policies share the same search and the same knowledge of the day, so the difference between them measures the value of flexible charging alone.
+
+\subsection{A ceiling on profit}
+The exact solver cannot tell how good a full-shift plan is, so I also compute an upper bound with column generation \cite{lubbecke}. The bound solves the linear relaxation over all possible routes and ignores charging time, detours and queues, while keeping time windows and the cheapest charging fee. No plan can earn more.
+
+\section{Data}
+
+\textbf{Trips.} The Taxi and Limousine Commission (TLC) publishes every green-taxi trip \cite{tlc}. The file for October 2025 has 49,416 trips. I removed trips outside the month, with unknown zones, with zero or more than 50 miles, shorter than one minute or longer than three hours, without a positive fare, or with an average speed outside 1 to 60 mph. This leaves 46,163 trips (93\%). The instances are the five Wednesday afternoons of the month, with 756 to 849 trips each. A trip's pickup time is the start of its window. The data does not show how long passengers would wait, so the ten-minute limit is an assumption that I test later.
+
+\textbf{Distances and speeds.} The data gives zones instead of addresses, so I place each trip at the center of its zone. Empty miles are the straight-line distance times 1.33, a factor estimated from the recorded trips ($R^2=0.89$). Empty driving uses the median speed of each hour, which ranges from 8.5 to 11.7 mph during the shift.
+
+\begin{figure}[t]
+\centering
+\begin{minipage}[c]{0.58\textwidth}\centering\includegraphics[width=\textwidth]{map.pdf}\end{minipage}\hfill
+\begin{minipage}[c]{0.38\textwidth}\centering\includegraphics[width=\textwidth]{busy.pdf}\end{minipage}
+\caption{Left: green-taxi pickups per day by zone and the three municipal sites with fast chargers. Right: fast chargers in use by the public, average of October 2025 weekdays.}\label{fig:data}
+\end{figure}
+
+\textbf{Chargers.} The city also publishes every charging session in its municipal garages \cite{evdata}, 258,755 in total. Three sites had fast chargers in use in October 2025: Court Square, Queens Borough Hall and Delancey/Essex, with three chargers each. A charger has two plugs, but no two sessions on the same charger overlapped, so I count it as serving one car. The median session delivered 44 kW. During the shift the public kept 1.3, 1.3 and 0.7 of the three chargers busy on average (Figure~\ref{fig:data}), which leaves about two per site for the fleet. Demand sits elsewhere: 40\% of pickups are in East Harlem, an estimated four to five miles by road from the nearest site.
+
+\textbf{Prices and other parameters.} Table~\ref{tab:param} lists the values and their sources. The charging tariff is unusual \cite{dot}. A driver pays the garage's parking fee, receives some energy free, and pays \$0.39 for each further kWh. A typical stop of about 20 kWh therefore costs close to a flat \$9 to \$16. The values marked as assumptions have no data behind them, and Section~\ref{sec:sens} tests the ones that matter most.
+
+\begin{table}[t]
+\centering\small
+\caption{Parameter values. Items marked * are assumptions.}\label{tab:param}
+\begin{tabularx}{\textwidth}{@{}lXl@{}}
+\toprule
+Parameter & Value & Source\\
+\midrule
+Free fast chargers & 2 at each of 3 sites & charging sessions \cite{evdata}\\
+Charging speed & 44 kW & charging sessions \cite{evdata}\\
+Charging tariff & fee \$9 / \$9 / \$16, first 13 / 23 / 21 kWh free (Court Square / Queens Borough Hall / Delancey), then \$0.39 per kWh & NYC DOT \cite{dot}\\
+Energy use & 0.30 kWh per mile (EPA rates a Model Y at 0.25; raised for city traffic)* & \cite{epa}\\
+Battery & 75 kWh, starts at 50\%, reserve 10\%* & typical mid-size car\\
+Running cost & \$0.10 per mile & AAA \cite{aaa}\\
+Cost per taxi-shift & \$150: eight hours at the \$16.50 minimum wage plus \$18 for the car* & \cite{wage}\\
+Pickup limit, waiting penalty & 10 minutes*, \$0.10 per minute* & \\
+Depot & Long Island City* & \\
+Gasoline comparison & 41 mpg hybrid, \$2.94 per gallon, 8.89 kg CO$_2$ per gallon & \cite{epa,eia,epaco2}\\
+Electricity emissions & 0.392 kg CO$_2$ per kWh & EPA eGRID \cite{egrid}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Results}
+
+\subsection{Small cases: how good is the heuristic?}\label{sec:small}
+
+I drew 40 small cases from the first four hours of the five shifts, with 8 to 20 trips and one taxi per four trips. Half of them have one open charger at each site and end at 19:30. The other half have a single charger in total and end at 18:45, which forces taxis to compete for it. Each case was solved for flexible and for end-of-shift charging, with a limit of two minutes for Gurobi. The taxi cost is left out because the fleet is fixed.
+
+\begin{table}[ht]
+\centering\small
+\caption{Heuristic (three runs of 5,000 rounds) against Gurobi, ten cases per row. ``Matched'' counts cases where the heuristic reaches Gurobi's best profit.}\label{tab:small}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+Charging & Trips & Proven optimal & Matched & Mean gap & Gurobi (s) & Heuristic (s)\\
+\midrule
+Flexible & 8 & 10 & 10 & 0.00\% & 0.19 & 0.12\\
+ & 12 & 10 & 10 & 0.00\% & 0.88 & 0.19\\
+ & 16 & 8 & 10 & 0.00\% & 36.3 & 0.24\\
+ & 20 & 3 & 9 & 0.00\% & 101.8 & 0.28\\[2pt]
+End of shift & 8 & 10 & 10 & 0.00\% & 0.04 & 0.11\\
+ & 12 & 10 & 9 & 0.73\% & 0.15 & 0.18\\
+ & 16 & 10 & 10 & 0.00\% & 0.81 & 0.23\\
+ & 20 & 10 & 8 & 0.26\% & 9.3 & 0.27\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:small} shows that the solver slows down quickly. With flexible charging and 20 trips it proved optimality in only three of ten cases. The heuristic needs about 0.2 seconds and matches the proven optimum in 67 of 71 cases, with a mean gap of 0.14\%. The largest gap, 7.3\%, comes from an end-of-shift case in which the best plan packs several charging stops back to back. Improving one taxi's plan there means moving the bookings of the others, which my search does not do in a single step.
+
+\subsection{Full shifts: what is flexible charging worth?}
+
+Table~\ref{tab:policies} compares the four policies on the five Wednesday shifts. Flexible charging earns \$2,692 per shift, 75\% more than end-of-shift charging, and the advantage lies between 59\% and 86\% on each of the five days. It serves 517 of about 800 trips where end-of-shift charging serves 271. Both use the same six chargers.
+
+\begin{table}[ht]
+\centering\small
+\caption{Average of five afternoon shifts, best of three runs per day.}\label{tab:policies}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+ & Current practice & End-of-shift charging & Flexible charging & Gasoline\\
+\midrule
+Profit (\$) & 79 & 1,543 & \textbf{2,692} & 3,322\\
+Trips served & 134 & 271 & 517 & 534\\
+Taxis used & 12 & 21 & 38 & 37\\
+Miles driven & 740 & 1,383 & 2,639 & 2,699\\
+\quad of which empty & 47\% & 41\% & 45\% & 45\%\\
+Charging or fuel bill (\$) & 150 & 258 & 469 & 194\\
+Queue per taxi (min) & 10.7 & 0.5 & 1.3 & --\\
+Wait per passenger (min) & 6.0 & 3.4 & 3.0 & 2.8\\
+CO$_2$ (kg) & 87 & 163 & 310 & 585\\
+Upper bound on profit (\$) & 3,408 & 3,408 & 3,408 & 3,544\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Figure~\ref{fig:chargers} shows why. Under end-of-shift charging, all 21 taxis charge after 19:30 and the six chargers are then almost fully booked until the end. Another taxi would push the first charging stops even earlier, and the search finds that this no longer pays. Flexible charging uses the quiet hours. A few taxis charge as soon as the shift starts, hardly anyone charges during the late-afternoon peak, and the rest spread out after 18:00. The same chargers then support 39 taxis.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.86\textwidth]{chargers.pdf}
+\caption{Charger bookings on 15 October 2025. Each bar is one taxi's stop; each site has two chargers.}\label{fig:chargers}
+\end{figure}
+
+Table~\ref{tab:one} lists the plan of one taxi on that day. It serves 13 trips worth \$250. Its charging stop takes 28 minutes at Delancey/Essex, between a drop-off in Gramercy and a pickup in DUMBO, both a short drive from the garage. Figure~\ref{fig:one} shows its battery, which ends the shift back at the starting level.
+
+\begin{table}[ht]
+\centering\footnotesize
+\caption{One taxi's shift under flexible charging, 15 October 2025.}\label{tab:one}
+\begin{tabular}{@{}lll@{\hspace{1.2em}}lll@{}}
+\toprule
+Time & From, to & Fare & Time & From, to & Fare\\
+\midrule
+14:34 & East Harlem N to Manhattan Valley & \$19.10 & 18:59 & DUMBO to Times Square & \$45.70\\
+15:02 & Morningside to Hamilton Heights & \$13.58 & 20:05 & East Harlem S to Upper East Side N & \$7.90\\
+15:33 & Washington Heights S to Central Park & \$34.50 & 20:18 & East Harlem S to Upper East Side N & \$10.70\\
+16:17 & East Harlem S to East Harlem N & \$10.00 & 20:40 & within East Harlem N & \$7.20\\
+16:34 & East Harlem N to Upper West Side S & \$26.10 & 20:48 & East Harlem N to Upper West Side S & \$18.40\\
+17:06 & Central Park to Lenox Hill W & \$14.20 & 21:08 & Central Park to Upper West Side S & \$8.60\\
+17:35 & East Harlem S to Gramercy & \$33.80 & 21:36 & back at the depot & \\
+18:22 & \textit{charge 20.5 kWh, Delancey/Essex} & & & & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.8\textwidth]{one_taxi.pdf}
+\caption{Battery level of the taxi in Table~\ref{tab:one}. Blue bars are trips with a passenger, the orange bar is the charging stop.}\label{fig:one}
+\end{figure}
+
+\textbf{The cost of going electric.} The gasoline fleet earns \$3,322, so the electric fleet gives up 19\% of profit even with good planning. The largest part, \$275 of the \$630 difference, is the price of energy. A public charging stop costs about \$12, while each hybrid burns about \$5 of gasoline per shift. Most of the rest is lost fares, since the electric fleet serves 17 fewer trips. In return, CO$_2$ falls by 47\%.
+
+\textbf{How far from optimal?} The gasoline plans reach 94\% of their upper bound, so the search is at most about 6\% below the optimum on that problem. The flexible plans reach 79\% of theirs. That bound ignores the time spent charging, so part of the remaining gap cannot be closed by any plan. End-of-shift charging is harder for my search than flexible charging, and its three runs differ by up to 6.4\% against 1.9\%. Its worst gap on the small cases was 7.3\%. Errors of that size would explain only a small part of the 75\% advantage, although the upper bound is too loose to prove this for full shifts.
+
+\subsection{Which assumptions matter?}\label{sec:sens}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.92\textwidth]{sensitivity.pdf}
+\caption{Average profit when one assumption changes. Dashed lines mark the base values.}\label{fig:sens}
+\end{figure}
+
+I changed one assumption at a time and solved all five shifts again with 100,000 rounds and one seed. Flexible charging wins in every setting, by 23\% to 152\% (Figure~\ref{fig:sens}).
+
+The schedule matters more than the number or speed of chargers. With a single free charger per site, flexible charging earns \$2,472. End-of-shift charging with five free chargers per site earns \$2,028, and with 150~kW chargers it earns \$2,411. Under flexible charging, going from two to five chargers per site adds only 3\%.
+
+The fleet can also be smaller than the model's favorite size. With at most 30 taxis, flexible charging keeps 99\% of its profit. End-of-shift charging stops gaining at 20 taxis.
+
+The level of profit depends heavily on the cost of a taxi-shift, which I had to assume. Flexible charging earns \$4,640 per shift if that cost is \$100 and \$1,152 if it is \$200. The ranking of the policies does not change. If taxis had to replace only half of the energy they use, for example because slow overnight charging covers the rest, the advantage of flexible charging would shrink from 80\% to 38\% in these shorter runs.
+
+\subsection{Where should the next charger go?}
+
+I added one fast charger to each existing site in turn, then opened a new site in East Harlem with the prices of Queens Borough Hall. Each option was solved for the five shifts with three seeds (Figure~\ref{fig:next}).
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.66\textwidth]{next_charger.pdf}
+\caption{Extra profit per shift from new fast chargers under flexible charging. Bars are five-day averages, lines show the lowest and highest day.}\label{fig:next}
+\end{figure}
+
+A charger in East Harlem adds \$70 per shift, more than one at Court Square (\$44) or Delancey/Essex (\$14). Another charger at Queens Borough Hall adds nothing, because that site is over ten miles from East Harlem, where 40\% of trips start. Two chargers in East Harlem add \$115. These gains are small next to the \$1,150 per shift that flexible charging brings. They count only this fleet and leave out the benefit to other drivers.
+
+\subsection{Do the plans survive a normal day?}
+
+A plan built on median travel times will meet traffic. I replayed the plans 200 times per day with random travel and trip times, using the spread measured in the trip data, and energy use that varies by about 10\% between taxis. Taxis kept their planned order and used chargers in the booked order.
+
+\begin{table}[ht]
+\centering\small
+\caption{Plans replayed with random delays. A pickup is late if the passenger waits more than ten minutes; a taxi is late if it returns after 22:10.}\label{tab:delays}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Plan & Planned profit (\$) & Trips & Late pickups & Late taxis\\
+\midrule
+End-of-shift charging & 1,543 & 271 & 47\% & 30\%\\
+Flexible charging & 2,692 & 517 & 45\% & 35\%\\
+Flexible, times planned 10\% longer & 2,056 & 448 & 19\% & 9\%\\
+Flexible, times planned 20\% longer & 1,441 & 333 & 7\% & 2\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:delays} shows that both optimized plans are too tight to follow blindly, since almost half of the pickups would be late. Planning with travel times 10\% longer cuts late pickups to 19\%. It costs a quarter of the planned profit but still earns more than end-of-shift charging without any slack.
+
+\section{Conclusions}
+
+I modeled an electric green-taxi fleet that shares six free public fast chargers and must return every car recharged. On five real afternoon shifts, letting taxis charge at any time raised profit by 75\% over charging at the end of the shift, with the same chargers. The operator can act on these results in four ways.
+
+\begin{enumerate}
+\item Book chargers across the whole shift, especially at the start and after the late-afternoon peak.
+\item Improve the schedule before paying for more or faster chargers. One free charger per site with flexible charging earned more than five per site with end-of-shift charging.
+\item Send out about 30 taxis for a shift like these. More cars add almost no profit.
+\item Plan with travel times about 10\% longer than the median, and update the plan as delays occur.
+\end{enumerate}
+
+For the city, East Harlem is the best of the four locations I tested for the next fast charger, as far as green taxis are concerned.
+
+The study has limits. The plans know every trip in advance, and they treat all green-taxi trips as one operator's, while in October 2025 an average of 341 separate taxis shared this work each day \cite{monthly}. Real profits and fleet sizes will therefore differ from mine, and the comparison between policies is more reliable than the dollar amounts. Trips are placed at zone centers, several costs are assumptions, and private charging stations are left out. The heuristic gives each taxi one charging stop.
+
+The next step is a version that sees only the trips of the coming half hour and plans again every few minutes, with a forecast of demand by zone. It would show how much of the 75\% survives in live operation. Slow overnight charging at the depot is a second extension, because it would reduce the energy that taxis must buy during the day.
+
+
+\begin{thebibliography}{99}\small\setlength{\itemsep}{0pt}
+\bibitem{pilot} NYC Taxi and Limousine Commission. \href{https://www.nyc.gov/assets/tlc/downloads/pdf/Pilot_Evaluation_FINAL_11_09_22.pdf}{\emph{Battery Electric Vehicle Taxi Pilot: Evaluation Report}}, November 2022.
+\bibitem{schneider} M.~Schneider, A.~Stenger, D.~Goeke. The electric vehicle-routing problem with time windows and recharging stations. \emph{Transportation Science}, 48(4):500--520, 2014.
+\bibitem{keskin} M.~Keskin, B.~\c{C}atay. Partial recharge strategies for the electric vehicle routing problem with time windows. \emph{Transportation Research Part C}, 65:111--127, 2016.
+\bibitem{froger} A.~Froger, O.~Jabali, J.~E.~Mendoza, G.~Laporte. The electric vehicle routing problem with capacitated charging stations. \emph{Transportation Science}, 56(2):460--482, 2022.
+\bibitem{ropke} S.~Ropke, D.~Pisinger. An adaptive large neighborhood search heuristic for the pickup and delivery problem with time windows. \emph{Transportation Science}, 40(4):455--472, 2006.
+\bibitem{lubbecke} M.~E.~L\"ubbecke, J.~Desrosiers. Selected topics in column generation. \emph{Operations Research}, 53(6):1007--1023, 2005.
+\bibitem{tlc} NYC Taxi and Limousine Commission. \href{https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page}{TLC Trip Record Data}, green taxi, October 2025, and Taxi Zone Shapefile.
+\bibitem{monthly} NYC Taxi and Limousine Commission. \href{https://www.nyc.gov/assets/tlc/downloads/csv/data_reports_monthly.csv}{Monthly Data Reports}, green taxis, October 2025.
+\bibitem{evdata} NYC Department of Transportation. \href{https://catalog.data.gov/dataset/electric-vehicle-ev-charging-data-municipal-lots-and-garages}{Electric Vehicle Charging Data: Municipal Lots and Garages}.
+\bibitem{dot} NYC Department of Transportation. \href{https://www.nyc.gov/html/dot/html/motorist/parkinglist.shtml}{Municipal Parking Facilities}, posted rates, accessed 31 December 2026.
+\bibitem{epa} U.S. EPA and Department of Energy. \href{https://www.fueleconomy.gov}{fueleconomy.gov}, ratings for the 2026 Tesla Model Y Long Range RWD and the 2025 Toyota RAV4 Hybrid AWD.
+\bibitem{aaa} AAA. \emph{Your Driving Costs}, 2025: maintenance, repair and tires, 10.07 cents (electric) and 9.75 cents (hybrid) per mile.
+\bibitem{wage} New York State. \href{https://www.ny.gov/new-york-states-minimum-wage/new-york-states-minimum-wage}{Minimum Wage}, New York City rate for 2025.
+\bibitem{eia} U.S. Energy Information Administration. Gasoline and Diesel Fuel Update, New York City regular, release of 28 October 2025, mean of the three weeks shown.
+\bibitem{epaco2} U.S. EPA. Greenhouse Gas Emissions from a Typical Passenger Vehicle: 8,887 g CO$_2$ per gallon.
+\bibitem{egrid} U.S. EPA. \emph{eGRID2023 Summary Tables}, revision 2, subregion NYCW: 864.5 lb CO$_2$ per MWh.
+\end{thebibliography}
+\end{document}
